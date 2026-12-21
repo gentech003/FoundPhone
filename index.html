@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="ms" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FoundPhone - Pusat Kawalan Penjejakan Peranti</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Leaflet.js untuk Peta Interaktif -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Tone.js untuk Kesan Bunyi Penggera (Tanpa URL Luaran) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <style>
+        /* Gaya tersuai untuk peta gelap dan animasi */
+        #map {
+            height: 100%;
+            width: 100%;
+            z-index: 1;
+            background-color: #0f172a;
+        }
+        .leaflet-tile-pane {
+            filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+        }
+        /* Animasi gelombang radar pada marker telefon */
+        @keyframes radar-pulse {
+            0% { transform: scale(0.8); opacity: 0.9; }
+            100% { transform: scale(2.8); opacity: 0; }
+        }
+        .radar-ring {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            background-color: #3b82f6;
+            animation: radar-pulse 2s infinite ease-out;
+        }
+        .radar-ring.danger {
+            background-color: #ef4444;
+        }
+        /* Custom scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans antialiased h-screen overflow-hidden flex flex-col">
+
+    <!-- Bar Navigasi Atas -->
+    <header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between z-20 shrink-0">
+        <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
+                <i class="fa-solid fa-satellite-dish text-white text-lg"></i>
+            </div>
+            <div>
+                <h1 class="font-bold text-lg tracking-tight leading-tight flex items-center gap-2">
+                    FoundPhone
+                    <span class="text-[10px] uppercase tracking-wider bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full font-semibold border border-blue-500/30">Live</span>
+                </h1>
+                <p class="text-xs text-slate-400">Sistem Penjejakan Anti-Kecurian</p>
+            </div>
+        </div>
+
+        <div class="flex items-center space-x-3">
+            <button onclick="simulateRefresh()" class="hidden sm:flex items-center gap-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-sm font-medium transition">
+                <i id="refresh-icon" class="fa-solid fa-rotate"></i>
+                <span>Kemas Kini Lokasi</span>
+            </button>
+            <div class="h-8 w-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-sm font-bold text-blue-400">
+                MY
+            </div>
+        </div>
+    </header>
+
+    <!-- Kandungan Utama: Sidebar & Peta -->
+    <main class="flex-1 flex flex-col-reverse md:flex-row overflow-hidden relative">
+
+        <!-- Panel Kawalan Kiri (Bawah di mudah alih) -->
+        <aside class="w-full md:w-96 lg:w-[420px] h-[52%] md:h-full bg-slate-900 border-t md:border-t-0 md:border-r border-slate-800 flex flex-col z-20 shadow-2xl overflow-y-auto shrink-0">
+            
+            <!-- Pilihan Peranti -->
+            <div class="p-4 border-b border-slate-800">
+                <label class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2 block">Pilih Peranti Berdaftar</label>
+                <div class="grid grid-cols-1 gap-2" id="device-list">
+                    <!-- Dijana oleh JavaScript -->
+                </div>
+            </div>
+
+            <!-- Butiran Status Peranti Terpilih -->
+            <div class="p-4 space-y-4 flex-1">
+                <!-- Banner Mod Hilang (Disorok secara lalai) -->
+                <div id="lost-mode-banner" class="hidden bg-red-500/10 border border-red-500/40 rounded-xl p-3 flex items-start gap-3">
+                    <i class="fa-solid fa-triangle-exclamation text-red-400 mt-0.5 text-lg"></i>
+                    <div>
+                        <h4 class="text-sm font-bold text-red-400">Mod Hilang / Dicuri Aktif</h4>
+                        <p class="text-xs text-red-200/80 mt-0.5" id="lost-banner-text">Peranti telah dikunci dari jarak jauh dengan mesej kecemasan.</p>
+                    </div>
+                </div>
+
+                <!-- Kad Statistik Utama -->
+                <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-4 space-y-3">
+                    <div class="flex items-start justify-between">
+                        <div>
+                            <h2 id="active-device-name" class="text-lg font-bold text-white">Samsung Galaxy S24 Ultra</h2>
+                            <p id="active-device-location" class="text-xs text-slate-400 mt-0.5 flex items-center gap-1.5">
+                                <i class="fa-solid fa-location-dot text-blue-400"></i>
+                                <span>Petaling Jaya, Selangor</span>
+                            </p>
+                        </div>
+                        <span id="active-device-status" class="px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                            Dalam Talian
+                        </span>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-700/50">
+                        <div class="bg-slate-900/50 rounded-xl p-2.5 text-center">
+                            <i id="battery-icon" class="fa-solid fa-battery-three-quarters text-emerald-400 mb-1"></i>
+                            <div id="active-battery" class="text-sm font-bold">78%</div>
+                            <div class="text-[10px] text-slate-400">Bateri</div>
+                        </div>
+                        <div class="bg-slate-900/50 rounded-xl p-2.5 text-center">
+                            <i class="fa-solid fa-wifi text-blue-400 mb-1"></i>
+                            <div id="active-network" class="text-sm font-bold">5G / Wi-Fi</div>
+                            <div class="text-[10px] text-slate-400">Rangkaian</div>
+                        </div>
+                        <div class="bg-slate-900/50 rounded-xl p-2.5 text-center">
+                            <i class="fa-solid fa-clock text-amber-400 mb-1"></i>
+                            <div id="active-last-seen" class="text-sm font-bold">Baru saja</div>
+                            <div class="text-[10px] text-slate-400">Dikesan</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Butang Tindakan Utama -->
+                <div class="space-y-2.5">
+                    <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Tindakan Keselamatan</h3>
+                    
+                    <!-- Mainkan Bunyi Penggera -->
+                    <button id="btn-sound" onclick="toggleAlarm()" class="w-full bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white p-3.5 rounded-xl font-medium transition flex items-center justify-between shadow-lg shadow-blue-600/20">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-lg bg-white/20 flex items-center justify-center">
+                                <i id="sound-icon" class="fa-solid fa-volume-high text-base"></i>
+                            </div>
+                            <div class="text-left">
+                                <div id="sound-title" class="text-sm font-bold">Mainkan Bunyi Penggera</div>
+                                <div id="sound-desc" class="text-xs text-blue-100/80">Deringan maksimum walaupun mod senyap</div>
+                            </div>
+                        </div>
+                        <i class="fa-solid fa-chevron-right text-xs opacity-70"></i>
+                    </button>
+
+                    <!-- Kunci & Mod Hilang -->
+                    <button onclick="openLostModeModal()" class="w-full bg-slate-800 hover:bg-slate-700 border border-slate-700 active:scale-[0.99] text-white p-3.5 rounded-xl font-medium transition flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                                <i class="fa-solid fa-lock text-base"></i>
+                            </div>
+                            <div class="text-left">
+                                <div class="text-sm font-bold">Kunci Peranti (Mod Hilang)</div>
+                                <div class="text-xs text-slate-400">Papar nombor telefon & kunci skrin</div>
+                            </div>
+                        </div>
+                        <i class="fa-solid fa-chevron-right text-xs opacity-50"></i>
+                    </button>
+
+                    <!-- Simulasi Pergerakan (Untuk Demo) -->
+                    <button onclick="toggleSimulation()" id="btn-sim" class="w-full bg-slate-800 hover:bg-slate-700 border border-slate-700 active:scale-[0.99] text-white p-3.5 rounded-xl font-medium transition flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
+                                <i class="fa-solid fa-route text-base"></i>
+                            </div>
+                            <div class="text-left">
+                                <div id="sim-title" class="text-sm font-bold">Simulasi Pergerakan Pencuri</div>
+                                <div class="text-xs text-slate-400">Jejak pergerakan GPS secara langsung</div>
+                            </div>
+                        </div>
+                        <i class="fa-solid fa-play text-xs text-indigo-400" id="sim-icon"></i>
+                    </button>
+
+                    <!-- Hubungi Polis Terus -->
+                    <button onclick="openPoliceModal()" class="w-full bg-blue-950/60 hover:bg-blue-900/60 border border-blue-500/40 active:scale-[0.99] text-blue-200 p-3.5 rounded-xl font-medium transition flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center">
+                                <i class="fa-solid fa-phone-volume text-base"></i>
+                            </div>
+                            <div class="text-left">
+                                <div class="text-sm font-bold text-white">Hubungi Polis Terus (999)</div>
+                                <div class="text-xs text-blue-300/80">Dail kecemasan & kongsi koordinat GPS</div>
+                            </div>
+                        </div>
+                        <i class="fa-solid fa-chevron-right text-xs opacity-70"></i>
+                    </button>
+
+                    <!-- Padam Data (Berbahaya) -->
+                    <button onclick="openEraseModal()" class="w-full bg-slate-900 hover:bg-red-950/50 border border-red-500/30 active:scale-[0.99] text-red-400 p-3.5 rounded-xl font-medium transition flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-lg bg-red-500/10 flex items-center justify-center">
+                                <i class="fa-solid fa-trash-can text-base"></i>
+                            </div>
+                            <div class="text-left">
+                                <div class="text-sm font-bold">Padam Semua Data Peranti</div>
+                                <div class="text-xs text-red-300/70">Tetapan semula kilang dari jauh</div>
+                            </div>
+                        </div>
+                        <i class="fa-solid fa-chevron-right text-xs opacity-50"></i>
+                    </button>
+                </div>
+
+                <!-- Log Aktiviti Terkini -->
+                <div class="pt-2">
+                    <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Log Lokasi & Aktiviti</h3>
+                    <div id="activity-log" class="space-y-2 text-xs">
+                        <!-- Dijana oleh JavaScript -->
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Kawasan Peta Interaktif -->
+        <section class="flex-1 h-[48%] md:h-full relative bg-slate-950">
+            <div id="map"></div>
+
+            <!-- Bar Status Terapung di Atas Peta -->
+            <div class="absolute top-4 left-4 right-4 md:left-4 md:right-auto z-10 pointer-events-none flex flex-col gap-2">
+                <div class="bg-slate-900/90 backdrop-blur-md border border-slate-700/80 px-3.5 py-2 rounded-xl shadow-xl pointer-events-auto inline-flex items-center gap-3">
+                    <div class="flex items-center gap-2">
+                        <span class="relative flex h-2.5 w-2.5">
+                            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                            <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-500"></span>
+                        </span>
+                        <span class="text-xs font-semibold text-slate-200">Ketepatan GPS: ±8 meter</span>
+                    </div>
+                    <span class="text-slate-600">|</span>
+                    <span id="coords-display" class="text-xs font-mono text-slate-400">3.1073, 101.6067</span>
+                </div>
+            </div>
+
+            <!-- Butang Fokus Semula Peta -->
+            <button onclick="centerMapOnDevice()" title="Fokus ke Lokasi Telefon" class="absolute bottom-6 right-4 z-10 w-11 h-11 bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-white rounded-xl shadow-xl flex items-center justify-center transition">
+                <i class="fa-solid fa-crosshairs text-lg text-blue-400"></i>
+            </button>
+        </section>
+    </main>
+
+    <!-- Notifikasi Toast (Ganti alert) -->
+    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 border border-slate-700 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 transition-all duration-300 opacity-0 translate-y-10 pointer-events-none">
+        <i id="toast-icon" class="fa-solid fa-circle-info text-blue-400"></i>
+        <span id="toast-message" class="text-sm font-medium">Notifikasi</span>
+    </div>
+
+    <!-- Modal: Mod Hilang (Kunci Peranti) -->
+    <div id="modal-lost-mode" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                        <i class="fa-solid fa-lock text-lg"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-base">Aktifkan Mod Hilang</h3>
+                        <p class="text-xs text-slate-400">Kunci skrin & papar maklumat hubungan</p>
+                    </div>
+                </div>
+                <button onclick="closeModal('modal-lost-mode')" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            
+            <div class="space-y-3">
+                <div>
+                    <label class="text-xs font-medium text-slate-300 block mb-1">Nombor Telefon Untuk Dihubungi</label>
+                    <input id="lost-phone-input" type="tel" value="+60 12-345 6789" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
+                </div>
+                <div>
+                    <label class="text-xs font-medium text-slate-300 block mb-1">Mesej pada Skrin Kunci</label>
+                    <textarea id="lost-msg-input" rows="3" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">Telefon ini telah hilang. Sila hubungi nombor di atas untuk pemulangan. Ganjaran menanti anda.</textarea>
+                </div>
+            </div>
+
+            <div class="flex gap-2 pt-2">
+                <button onclick="closeModal('modal-lost-mode')" class="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 py-2.5 rounded-xl text-sm font-medium transition">Batal</button>
+                <button onclick="activateLostMode()" class="flex-1 bg-amber-500 hover:bg-amber-400 text-slate-950 py-2.5 rounded-xl text-sm font-bold transition">Kunci Sekarang</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Padam Data -->
+    <div id="modal-erase" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-slate-900 border border-red-500/40 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center gap-3 text-red-400">
+                <div class="w-10 h-10 rounded-xl bg-red-500/20 flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+                </div>
+                <div>
+                    <h3 class="font-bold text-base">Padam Semua Data?</h3>
+                    <p class="text-xs text-red-200/80">Tindakan ini tidak boleh dipulihkan.</p>
+                </div>
+            </div>
+            <p class="text-sm text-slate-300 leading-relaxed">
+                Semua gambar, kenalan, fail dan akaun pada <strong id="erase-device-name" class="text-white">peranti ini</strong> akan dipadamkan secara kekal sebaik sahaja ia disambungkan ke internet.
+            </p>
+            <div class="flex gap-2 pt-2">
+                <button onclick="closeModal('modal-erase')" class="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 py-2.5 rounded-xl text-sm font-medium transition">Batal</button>
+                <button onclick="confirmEraseData()" class="flex-1 bg-red-600 hover:bg-red-500 text-white py-2.5 rounded-xl text-sm font-bold transition">Ya, Padam Data</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Hubungi Polis Terus -->
+    <div id="modal-police" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-slate-900 border border-blue-500/40 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3 text-blue-400">
+                    <div class="w-10 h-10 rounded-xl bg-blue-500/20 flex items-center justify-center shrink-0">
+                        <i class="fa-solid fa-shield-halved text-lg"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-base text-white">Akses Kecemasan Polis (PDRM)</h3>
+                        <p class="text-xs text-blue-200/80">Dail terus atau salin maklumat lokasi</p>
+                    </div>
+                </div>
+                <button onclick="closeModal('modal-police')" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+
+            <!-- Ringkasan Maklumat Untuk Laporan -->
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Maklumat Pantas Laporan</span>
+                    <button onclick="copyPoliceReport()" class="text-xs text-blue-400 hover:text-blue-300 font-medium flex items-center gap-1">
+                        <i class="fa-regular fa-copy"></i> Salin
+                    </button>
+                </div>
+                <textarea id="police-report-text" rows="4" readonly class="w-full bg-transparent text-xs text-slate-200 font-mono leading-relaxed focus:outline-none resize-none"></textarea>
+            </div>
+
+            <!-- Butang Panggilan Terus -->
+            <div class="grid grid-cols-1 gap-2">
+                <a href="tel:999" onclick="logPoliceCall('999')" class="w-full bg-red-600 hover:bg-red-500 text-white py-3 px-4 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 shadow-lg shadow-red-600/20">
+                    <i class="fa-solid fa-phone"></i>
+                    <span>Dail Kecemasan MERS 999</span>
+                </a>
+                <a href="tel:+60322662222" onclick="logPoliceCall('03-2266 2222')" class="w-full bg-blue-600 hover:bg-blue-500 text-white py-2.5 px-4 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-building-shield"></i>
+                    <span>Bilik Gerakan PDRM (03-2266 2222)</span>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Data Mock Peranti (Berpusat di sekitar Petaling Jaya & Lembah Klang)
+        const devices = [
+            {
+                id: 'dev-1',
+                name: 'Samsung Galaxy S24 Ultra',
+                icon: 'fa-mobile-screen-button',
+                coords: [3.1073, 101.6067], // Petaling Jaya
+                locationName: 'Seksyen 14, Petaling Jaya',
+                battery: 78,
+                network: '5G CelcomDigi',
+                lastSeen: 'Baru saja',
+                status: 'Dalam Talian',
+                isLost: false,
+                isErased: false,
+                logs: [
+                    { time: '11:06 AM', text: 'Lokasi dikemas kini di Seksyen 14, PJ', type: 'info' },
+                    { time: '10:42 AM', text: 'Tersambung ke rangkaian 5G', type: 'info' },
+                    { time: '09:15 AM', text: 'Peranti meninggalkan lokasi Rumah', type: 'warning' }
+                ]
+            },
+            {
+                id: 'dev-2',
+                name: 'iPhone 15 Pro',
+                icon: 'fa-mobile',
+                coords: [3.1490, 101.6533], // Mid Valley / Bangsar
+                locationName: 'Mid Valley Megamall, KL',
+                battery: 34,
+                network: 'Wi-Fi Awam',
+                lastSeen: '4 min lalu',
+                status: 'Dalam Talian',
+                isLost: false,
+                isErased: false,
+                logs: [
+                    { time: '11:02 AM', text: 'Dikesan berhampiran pintu masuk utama', type: 'info' },
+                    { time: '10:30 AM', text: 'Tahap bateri menurun bawah 40%', type: 'warning' }
+                ]
+            }
+        ];
+
+        let activeDeviceId = 'dev-1';
+        let map, marker, accuracyCircle, routeLine;
+        let isAlarmPlaying = false;
+        let alarmInterval = null;
+        let synth = null;
+        let isSimulating = false;
+        let simInterval = null;
+        let pathHistory = [];
+
+        // Inisialisasi Peta & UI apabila halaman dimuatkan
+        window.onload = function () {
+            initMap();
+            renderDeviceList();
+            selectDevice(activeDeviceId);
+        };
+
+        function initMap() {
+            const dev = getActiveDevice();
+            map = L.map('map', { zoomControl: false }).setView(dev.coords, 15);
+            
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '© OpenStreetMap'
+            }).addTo(map);
+
+            updateMapMarker(dev);
+        }
+
+        function getActiveDevice() {
+            return devices.find(d => d.id === activeDeviceId);
+        }
+
+        function createCustomMarkerIcon(isLost) {
+            const colorClass = isLost ? 'danger' : '';
+            const bgColor = isLost ? 'bg-red-600' : 'bg-blue-600';
+            return L.divIcon({
+                className: 'custom-div-icon',
+                html: `
+                    <div class="relative flex items-center justify-center w-10 h-10 -ml-5 -mt-5">
+                        <div class="radar-ring ${colorClass}"></div>
+                        <div class="relative z-10 w-9 h-9 rounded-full ${bgColor} border-2 border-white shadow-xl flex items-center justify-center text-white">
+                            <i class="fa-solid fa-mobile-screen-button text-sm"></i>
+                        </div>
+                    </div>
+                `,
+                iconSize: [0, 0]
+            });
+        }
+
+        function updateMapMarker(dev) {
+            if (marker) map.removeLayer(marker);
+            if (accuracyCircle) map.removeLayer(accuracyCircle);
+
+            accuracyCircle = L.circle(dev.coords, {
+                color: dev.isLost ? '#ef4444' : '#3b82f6',
+                fillColor: dev.isLost ? '#ef4444' : '#3b82f6',
+                fillOpacity: 0.15,
+                radius: 120,
+                weight: 1
+            }).addTo(map);
+
+            marker = L.marker(dev.coords, { icon: createCustomMarkerIcon(dev.isLost) }).addTo(map);
+            marker.bindPopup(`<b>${dev.name}</b><br>${dev.locationName}`);
+            
+            document.getElementById('coords-display').textContent = 
+                `${dev.coords[0].toFixed(4)}, ${dev.coords[1].toFixed(4)}`;
+        }
+
+        function centerMapOnDevice() {
+            const dev = getActiveDevice();
+            map.flyTo(dev.coords, 16, { duration: 0.8 });
+            showToast('Peta difokuskan ke lokasi semasa peranti.', 'info');
+        }
+
+        function renderDeviceList() {
+            const container = document.getElementById('device-list');
+            container.innerHTML = devices.map(d => `
+                <button onclick="selectDevice('${d.id}')" class="w-full p-3 rounded-xl border text-left flex items-center justify-between transition ${
+                    d.id === activeDeviceId 
+                        ? 'bg-blue-600/15 border-blue-500/50 text-white' 
+                        : 'bg-slate-800/40 border-slate-700/50 text-slate-300 hover:bg-slate-800'
+                }">
+                    <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-lg ${d.isLost ? 'bg-red-500/20 text-red-400' : 'bg-slate-700/60 text-blue-400'} flex items-center justify-center">
+                            <i class="fa-solid ${d.icon}"></i>
+                        </div>
+                        <div>
+                            <div class="text-sm font-bold leading-tight">${d.name}</div>
+                            <div class="text-[11px] text-slate-400 mt-0.5">${d.locationName}</div>
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-xs font-semibold ${d.battery < 40 ? 'text-amber-400' : 'text-emerald-400'}">${d.battery}%</span>
+                        ${d.isLost ? '<div class="text-[10px] text-red-400 font-bold">HILANG</div>' : ''}
+                    </div>
+                </button>
+            `).join('');
+        }
+
+        function selectDevice(id) {
+            activeDeviceId = id;
+            const dev = getActiveDevice();
+            stopSimulation();
+            if (isAlarmPlaying) toggleAlarm();
+
+            // Kemas kini UI
+            document.getElementById('active-device-name').textContent = dev.name;
+            document.getElementById('active-device-location').innerHTML = `<i class="fa-solid fa-location-dot text-blue-400"></i> <span>${dev.locationName}</span>`;
+            document.getElementById('active-battery').textContent = dev.battery + '%';
+            document.getElementById('active-network').textContent = dev.network;
+            document.getElementById('active-last-seen').textContent = dev.lastSeen;
+            document.getElementById('erase-device-name').textContent = dev.name;
+
+            // Banner Mod Hilang
+            const banner = document.getElementById('lost-mode-banner');
+            if (dev.isLost) {
+                banner.classList.remove('hidden');
+            } else {
+                banner.classList.add('hidden');
+            }
+
+            // Status Padam
+            const statusEl = document.getElementById('active-device-status');
+            if (dev.isErased) {
+                statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-red-400"></span> Data Dipadam`;
+                statusEl.className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-red-500/10 text-red-400 border border-red-500/20 flex items-center gap-1.5';
+            } else {
+                statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> ${dev.status}`;
+                statusEl.className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5';
+            }
+
+            renderDeviceList();
+            renderLogs(dev);
+            updateMapMarker(dev);
+            if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+            pathHistory = [dev.coords];
+            map.flyTo(dev.coords, 15, { duration: 0.7 });
+        }
+
+        function renderLogs(dev) {
+            const container = document.getElementById('activity-log');
+            container.innerHTML = dev.logs.map(log => `
+                <div class="flex items-start gap-2.5 p-2 rounded-lg bg-slate-800/40 border border-slate-800">
+                    <span class="text-slate-500 font-mono shrink-0">${log.time}</span>
+                    <span class="${log.type === 'danger' ? 'text-red-400 font-medium' : log.type === 'warning' ? 'text-amber-300' : 'text-slate-300'}">${log.text}</span>
+                </div>
+            `).join('');
+        }
+
+        function addLog(text, type = 'info') {
+            const dev = getActiveDevice();
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' });
+            dev.logs.unshift({ time: timeStr, text, type });
+            renderLogs(dev);
+        }
+
+        // Fungsi Penggera Bunyi menggunakan Tone.js
+        async function toggleAlarm() {
+            const btn = document.getElementById('btn-sound');
+            const title = document.getElementById('sound-title');
+            const desc = document.getElementById('sound-desc');
+            const icon = document.getElementById('sound-icon');
+
+            if (!isAlarmPlaying) {
+                try {
+                    await Tone.start();
+                    if (!synth) {
+                        synth = new Tone.Synth().toDestination();
+                    }
+                    isAlarmPlaying = true;
+                    let toggleTone = true;
+                    alarmInterval = setInterval(() => {
+                        synth.triggerAttackRelease(toggleTone ? "C6" : "G5", "8n");
+                        toggleTone = !toggleTone;
+                    }, 300);
+
+                    btn.classList.remove('bg-blue-600', 'hover:bg-blue-500');
+                    btn.classList.add('bg-red-600', 'hover:bg-red-500', 'animate-pulse');
+                    title.textContent = 'Hentikan Penggera Bunyi';
+                    desc.textContent = 'Telefon sedang berdering pada tahap maksimum...';
+                    icon.className = 'fa-solid fa-volume-xmark text-base';
+                    addLog('Bunyi penggera kecemasan diaktifkan.', 'warning');
+                    showToast('Penggera diaktifkan pada peranti!', 'warning');
+                } catch (e) {
+                    showToast('Gagal memainkan audio pada pelayar ini.', 'error');
+                }
+            } else {
+                clearInterval(alarmInterval);
+                isAlarmPlaying = false;
+                btn.classList.add('bg-blue-600', 'hover:bg-blue-500');
+                btn.classList.remove('bg-red-600', 'hover:bg-red-500', 'animate-pulse');
+                title.textContent = 'Mainkan Bunyi Penggera';
+                desc.textContent = 'Deringan maksimum walaupun mod senyap';
+                icon.className = 'fa-solid fa-volume-high text-base';
+                addLog('Bunyi penggera dihentikan.', 'info');
+                showToast('Penggera dihentikan.', 'info');
+            }
+        }
+
+        // Simulasi Pergerakan Pencuri / GPS
+        function toggleSimulation() {
+            if (isSimulating) {
+                stopSimulation();
+            } else {
+                startSimulation();
+            }
+        }
+
+        function startSimulation() {
+            const dev = getActiveDevice();
+            isSimulating = true;
+            document.getElementById('sim-title').textContent = 'Hentikan Simulasi';
+            document.getElementById('sim-icon').className = 'fa-solid fa-stop text-xs text-red-400';
+            showToast('Simulasi penjejakan pergerakan GPS dimulakan.', 'info');
+            addLog('Pergerakan peranti dikesan — penjejakan langsung aktif.', 'warning');
+
+            simInterval = setInterval(() => {
+                // Gerakkan koordinat secara rawak ke arah timur laut
+                dev.coords = [
+                    dev.coords[0] + (Math.random() - 0.35) * 0.0018,
+                    dev.coords[1] + (Math.random() - 0.35) * 0.0018
+                ];
+                dev.lastSeen = 'Baru saja';
+                pathHistory.push(dev.coords);
+
+                if (routeLine) map.removeLayer(routeLine);
+                routeLine = L.polyline(pathHistory, {
+                    color: dev.isLost ? '#ef4444' : '#60a5fa',
+                    weight: 3,
+                    dashArray: '6, 8'
+                }).addTo(map);
+
+                updateMapMarker(dev);
+                map.panTo(dev.coords);
+            }, 2000);
+        }
+
+        function stopSimulation() {
+            isSimulating = false;
+            clearInterval(simInterval);
+            document.getElementById('sim-title').textContent = 'Simulasi Pergerakan Pencuri';
+            document.getElementById('sim-icon').className = 'fa-solid fa-play text-xs text-indigo-400';
+        }
+
+        function simulateRefresh() {
+            const icon = document.getElementById('refresh-icon');
+            icon.classList.add('fa-spin');
+            setTimeout(() => {
+                icon.classList.remove('fa-spin');
+                showToast('Lokasi terkini berjaya disegerakkan!', 'success');
+                addLog('Kemas kini lokasi manual berjaya.', 'info');
+            }, 800);
+        }
+
+        // Kawalan Modal
+        function openLostModeModal() {
+            document.getElementById('modal-lost-mode').classList.remove('hidden');
+            document.getElementById('modal-lost-mode').classList.add('flex');
+        }
+        function openEraseModal() {
+            document.getElementById('modal-erase').classList.remove('hidden');
+            document.getElementById('modal-erase').classList.add('flex');
+        }
+        function openPoliceModal() {
+            const dev = getActiveDevice();
+            const reportText = `LAPORAN KEHILANGAN/KECURIAN TELEFON\nPeranti: ${dev.name}\nLokasi Terakhir: ${dev.locationName}\nKoordinat GPS: ${dev.coords[0].toFixed(5)}, ${dev.coords[1].toFixed(5)}\nBateri: ${dev.battery}% | Status: ${dev.isLost ? 'MOD HILANG AKTIF' : dev.status}`;
+            document.getElementById('police-report-text').value = reportText;
+            document.getElementById('modal-police').classList.remove('hidden');
+            document.getElementById('modal-police').classList.add('flex');
+        }
+        function copyPoliceReport() {
+            const textarea = document.getElementById('police-report-text');
+            textarea.select();
+            document.execCommand('copy');
+            showToast('Maklumat laporan & koordinat disalin!', 'success');
+        }
+        function logPoliceCall(number) {
+            addLog(`Percubaan panggilan terus ke Polis (${number}).`, 'danger');
+            showToast(`Membuka pendail untuk ${number}...`, 'info');
+        }
+        function closeModal(id) {
+            document.getElementById(id).classList.add('hidden');
+            document.getElementById(id).classList.remove('flex');
+        }
+
+        function activateLostMode() {
+            const dev = getActiveDevice();
+            const phone = document.getElementById('lost-phone-input').value;
+            dev.isLost = true;
+            closeModal('modal-lost-mode');
+            document.getElementById('lost-mode-banner').classList.remove('hidden');
+            document.getElementById('lost-banner-text').textContent = `Dikunci dengan nombor kecemasan: ${phone}`;
+            updateMapMarker(dev);
+            renderDeviceList();
+            addLog(`Mod Hilang diaktifkan. Hubungi: ${phone}`, 'danger');
+            showToast('Peranti berjaya dikunci dalam Mod Hilang!', 'warning');
+        }
+
+        function confirmEraseData() {
+            const dev = getActiveDevice();
+            dev.isErased = true;
+            dev.isLost = true;
+            closeModal('modal-erase');
+            selectDevice(dev.id);
+            addLog('Arahan padam semua data (Factory Reset) dihantar.', 'danger');
+            showToast('Arahan pemadaman data jarak jauh telah dihantar.', 'error');
+        }
+
+        // Notifikasi Toast
+        let toastTimeout;
+        function showToast(msg, type = 'info') {
+            const toast = document.getElementById('toast');
+            const icon = document.getElementById('toast-icon');
+            document.getElementById('toast-message').textContent = msg;
+
+            if (type === 'success') icon.className = 'fa-solid fa-circle-check text-emerald-400';
+            else if (type === 'warning') icon.className = 'fa-solid fa-triangle-exclamation text-amber-400';
+            else if (type === 'error') icon.className = 'fa-solid fa-circle-xmark text-red-400';
+            else icon.className = 'fa-solid fa-circle-info text-blue-400';
+
+            toast.classList.remove('opacity-0', 'translate-y-10', 'pointer-events-none');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-10', 'pointer-events-none');
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
